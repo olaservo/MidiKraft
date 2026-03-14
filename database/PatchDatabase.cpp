@@ -67,7 +67,7 @@ namespace midikraft {
 	public:
 		PatchDataBaseImpl(std::string const& databaseFile, OpenMode mode)
 			: db_(databaseFile.c_str(), mode == OpenMode::READ_ONLY ? SQLite::OPEN_READONLY : (SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE)), bitfield({}),
-			mode_(mode)
+			mode_(mode), allowDuplicates_(false)
 		{
 			createSchema();
 			manageBackupDiskspace(kDataBaseBackupSuffix);
@@ -1018,6 +1018,7 @@ namespace midikraft {
 					PatchHolder holder(synth, SourceInfo::fromString(synth, sourceColumn.getString()), newPatch);
 					holder.setBank(bank);
 					holder.setPatchNumber(program);
+					holder.setStoredMd5(query.getColumn("md5").getString());
 
 					std::string patchName = query.getColumn("name").getString();
 					holder.setName(patchName);
@@ -1151,10 +1152,12 @@ namespace midikraft {
 					auto thisSynth = filter.synths[synthName].lock();
 
 					if (loadPatchFromQueryRow(thisSynth, query, result)) {
-						// Check if the MD5 is the correct one (the algorithm might have changed!)
-						std::string md5stored = query.getColumn("md5");
-						if (result.back().md5() != md5stored) {
-							needsReindexing.emplace_back(md5stored, result.back());
+						if (!allowDuplicates_) {
+							// Check if the MD5 is the correct one (the algorithm might have changed!)
+							std::string md5stored = query.getColumn("md5");
+							if (result.back().computeFingerprint() != md5stored) {
+								needsReindexing.emplace_back(md5stored, result.back());
+							}
 						}
 					}
 				}
@@ -1388,6 +1391,10 @@ namespace midikraft {
 		}
 
 		size_t mergePatchesIntoDatabase(std::vector<PatchHolder>& patches, std::vector<PatchHolder>& outNewPatches, ProgressHandler* progress, unsigned updateChoice, bool useTransaction) {
+			if (allowDuplicates_) {
+				return mergePatchesIntoDatabaseAllowDuplicates(patches, outNewPatches, progress, useTransaction);
+			}
+
 			// This works by doing a bulk get operation for the patches from the database...
 			auto knownPatches = bulkGetPatches(patches, progress);
 
@@ -1467,6 +1474,31 @@ namespace midikraft {
 					sumOfAll++;
 				}
 				if (progress) progress->setProgressPercentage(sumOfAll / (double)outNewPatches.size());
+			}
+
+			if (transaction) transaction->commit();
+
+			return sumOfAll;
+		}
+
+		size_t mergePatchesIntoDatabaseAllowDuplicates(std::vector<PatchHolder>& patches, std::vector<PatchHolder>& outNewPatches, ProgressHandler* progress, bool useTransaction) {
+			std::unique_ptr<SQLite::Transaction> transaction;
+			if (useTransaction) {
+				transaction = std::make_unique<SQLite::Transaction>(db_);
+			}
+
+			int sumOfAll = 0;
+			for (auto& patch : patches) {
+				if (progress && progress->shouldAbort()) {
+					return (size_t)sumOfAll;
+				}
+				// Generate a unique md5 key so the (synth, md5) primary key never collides
+				std::string uniqueMd5 = patch.computeFingerprint() + "-" + Uuid().toString().toStdString();
+				patch.setStoredMd5(uniqueMd5);
+				putPatch(patch);
+				outNewPatches.push_back(patch);
+				sumOfAll++;
+				if (progress) progress->setProgressPercentage(sumOfAll / (double)patches.size());
 			}
 
 			if (transaction) transaction->commit();
@@ -1565,6 +1597,10 @@ namespace midikraft {
 		}
 
 		int reindexPatches(PatchFilter filter) {
+			if (allowDuplicates_) {
+				spdlog::warn("Reindexing is disabled when 'Allow duplicate patches' is enabled");
+				return -1;
+			}
 			// Give up if more than one synth is selected
 			if (filter.synths.size() > 1) {
 				spdlog::error("Aborting reindexing - please select only one synth at a time in the advanced filter dialog!");
@@ -2111,9 +2147,18 @@ namespace midikraft {
 		}
 
 
+		void setAllowDuplicates(bool allow) {
+			allowDuplicates_ = allow;
+		}
+
+		bool getAllowDuplicates() const {
+			return allowDuplicates_;
+		}
+
 	private:
 		SQLite::Database db_;
 		OpenMode mode_;
+		bool allowDuplicates_;
 		CategoryBitfield bitfield;
 		std::vector<Category> categoryDefinitions_;
 		CriticalSection categoryLock_;
@@ -2157,7 +2202,9 @@ namespace midikraft {
 	bool PatchDatabase::switchDatabaseFile(std::string const& newDatabaseFile, OpenMode mode)
 	{
 		try {
+			bool preserveAllowDuplicates = impl ? impl->getAllowDuplicates() : false;
 			auto newDatabase = new PatchDataBaseImpl(newDatabaseFile, mode);
+			newDatabase->setAllowDuplicates(preserveAllowDuplicates);
 			// If no exception was thrown, this worked
 			impl.reset(newDatabase);
 			return true;
@@ -2353,5 +2400,9 @@ std::vector<ListInfo> PatchDatabase::allImportLists(std::shared_ptr<Synth> synth
 
 	std::vector<Category> PatchDatabase::getCategories() const {
 		return impl->getCategories();
+	}
+
+	void PatchDatabase::setAllowDuplicates(bool allow) {
+		impl->setAllowDuplicates(allow);
 	}
 }

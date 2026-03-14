@@ -251,10 +251,22 @@ namespace midikraft {
 
 	std::string PatchHolder::md5() const
 	{
+		if (!storedMd5_.empty())
+			return storedMd5_;
+		return computeFingerprint();
+	}
+
+	std::string PatchHolder::computeFingerprint() const
+	{
 		if (!synth_.expired() && patch_)
 			return synth_.lock()->calculateFingerprint(patch_);
 		else
 			return "empty";
+	}
+
+	void PatchHolder::setStoredMd5(std::string const &md5)
+	{
+		storedMd5_ = md5;
 	}
 
 	std::string PatchHolder::createDragInfoString() const

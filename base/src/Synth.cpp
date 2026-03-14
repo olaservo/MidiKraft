@@ -59,9 +59,19 @@ namespace midikraft {
 		}
 	}
 
+	bool Synth::allowDuplicates_ = false;
+
 	Synth::Synth() {
 		maxNumberMessagesPerPatch_ = getEnvWithDefault("ORM_MAX_MSG_PER_PATCH", 14);
 		maxNumberMessagesPerBank_ = getEnvWithDefault("ORM_MAX_MSG_PER_BANK", 256);
+	}
+
+	void Synth::setAllowDuplicates(bool allow) {
+		allowDuplicates_ = allow;
+	}
+
+	bool Synth::allowDuplicates() {
+		return allowDuplicates_;
 	}
 
 	int Synth::defaultReplyTimeoutMs() const
@@ -178,11 +188,11 @@ namespace midikraft {
 							auto patch = editBufferSynth->patchFromSysex(slidingWindow);
 							if (patch) {
 								auto id = calculateFingerprint(patch);
-								if (programDumpsById.find(id) == programDumpsById.end()) {
+								if (allowDuplicates_ || programDumpsById.find(id) == programDumpsById.end()) {
 									results.push_back(patch);
 								}
 								else {
-									// Ignore edit buffer, as we already loaded a program dump with the same ID. This happens for 
+									// Ignore edit buffer, as we already loaded a program dump with the same ID. This happens for
 									// synths where program dumps will make edit buffers to be detected, like the Reface DX adaptation.
 								}
 							}

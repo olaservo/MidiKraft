@@ -161,6 +161,8 @@ namespace midikraft {
 		bool autoCategorizeAgain(std::shared_ptr<AutomaticCategory> detector); // Returns true if categories have changed!
 		
 		std::string md5() const;
+		std::string computeFingerprint() const;
+		void setStoredMd5(std::string const &md5);
 		std::string createDragInfoString() const;
 		static nlohmann::json dragInfoFromString(std::string s);
 
@@ -183,6 +185,7 @@ namespace midikraft {
 		std::string comment_;
 		std::string author_;
 		std::string info_;
+		std::string storedMd5_;
 	};
 
 }
