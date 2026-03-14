@@ -29,13 +29,13 @@ namespace midikraft {
 
 	void PatchFilter::initDefaults() {
 		orderBy = PatchOrdering::Order_by_Import_id;
-		onlyFaves = false;
+		onlyFaves = true;
 		onlySpecifcType = false;
 		typeID = 0;
 		onlyUntagged = false;
 		showHidden = false;
-		showRegular = false;
-		showUndecided = false;
+		showRegular = true;
+		showUndecided = true;
 		onlyDuplicateNames = false;
 		andCategories = false;
 	}
